@@ -60,6 +60,10 @@ tmp/
 data/
 pgdata/
 
+# Postman (colecciones/entornos locales)
+postman/
+.postman/
+
 # Editores y sistema operativo
 .vscode/
 .idea/

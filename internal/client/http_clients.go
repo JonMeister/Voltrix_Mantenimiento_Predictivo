@@ -127,26 +127,32 @@ func (c *HTTPUpstreamClient) ObtenerActivos(ctx context.Context, plantaIDs, acti
 	if len(targets) == 0 {
 		targets = []string{""}
 	}
+	const pageSize = 200
 	for _, pid := range targets {
-		q := url.Values{}
-		q.Set("limit", "200")
-		q.Set("offset", "0")
-		if pid != "" {
-			q.Set("plantaId", pid)
-		}
-		endpoint := fmt.Sprintf("%s/activos?%s", c.urlInventario, q.Encode())
-		var page invPaginaDTO
-		if err := c.doGet(ctx, "equipo-1", endpoint, &page); err != nil {
-			return nil, err
-		}
-		for _, dto := range page.Datos {
-			result = append(result, domain.ActivoInsumo{
-				ID:                 dto.ID,
-				PlantaID:           dto.PlantaID,
-				TipoActivo:         normalizeTipoActivo(dto.Tipo),
-				EstadoOperativo:    dto.Estado,
-				CapacidadNominalKw: dto.CapacidadNominalKw,
-			})
+		for offset := 0; ; offset += pageSize {
+			q := url.Values{}
+			q.Set("limit", fmt.Sprintf("%d", pageSize))
+			q.Set("offset", fmt.Sprintf("%d", offset))
+			if pid != "" {
+				q.Set("plantaId", pid)
+			}
+			endpoint := fmt.Sprintf("%s/activos?%s", c.urlInventario, q.Encode())
+			var page invPaginaDTO
+			if err := c.doGet(ctx, "equipo-1", endpoint, &page); err != nil {
+				return nil, err
+			}
+			for _, dto := range page.Datos {
+				result = append(result, domain.ActivoInsumo{
+					ID:                 dto.ID,
+					PlantaID:           dto.PlantaID,
+					TipoActivo:         normalizeTipoActivo(dto.Tipo),
+					EstadoOperativo:    dto.Estado,
+					CapacidadNominalKw: dto.CapacidadNominalKw,
+				})
+			}
+			if len(page.Datos) < pageSize || (page.Total > 0 && offset+len(page.Datos) >= page.Total) {
+				break
+			}
 		}
 	}
 	return result, nil

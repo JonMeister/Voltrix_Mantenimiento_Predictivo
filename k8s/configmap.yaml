@@ -12,14 +12,14 @@ data:
   MAX_CONCURRENT_JOBS: "2"
   DEFAULT_WORKERS: "2"
   RETRY_AFTER_SECONDS: "2"
-  DATA_SOURCE: "mock"
+  DATA_SOURCE: "http"
   UPSTREAM_TIMEOUT_SECONDS: "3"
   SEED_DEMO_DATA: "true"
-  # Inyectar aquí las URLs vigentes de la hoja Coordinacion_Voltrix
-  URL_INVENTARIO: "http://inventario-svc:8080"
-  URL_ALERTAS: "http://alertas-svc:8080"
-  URL_REPORTES: "http://reportes-svc:8080"
-  URL_PRONOSTICOS: "http://pronosticos-svc:8000"
+  # Inyectar aquí las URLs vigentes de la hoja Coordinacion_Voltrix (Equipos 3 y 4 vacíos hasta estar disponibles)
+  URL_INVENTARIO: "http://inventario-voltrix.duckdns.org:7060"
+  URL_ALERTAS: ""
+  URL_REPORTES: ""
+  URL_PRONOSTICOS: "http://13.59.129.153:8000"
   POSTGRES_DB: "voltrix_mantenimiento"
   POSTGRES_USER: "voltrix_user"
 
