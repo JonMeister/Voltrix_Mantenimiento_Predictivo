@@ -2,15 +2,18 @@ package workerpool
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JonMeister/Voltrix_Mantenimiento_Predictivo/internal/domain"
 	"github.com/google/uuid"
 )
 
-// SnapshotInsumos agrupa los datos de entrada para la evaluación de activos.
+// SnapshotInsumos agrupa los datos de entrada de solo lectura (inmutables) para
+// que los workers concurrentes evalúen sublotes sin locks ni condiciones de carrera.
 type SnapshotInsumos struct {
 	Activos     []domain.ActivoInsumo
 	Alertas     map[string]domain.ResumenAlertasActivo
@@ -29,24 +32,129 @@ type EvalParams struct {
 type EvalResult struct {
 	Ordenes    []domain.OrdenMantenimiento
 	DuracionMs int64
+	DuracionNs int64
 	Workers    int
+	Modo       string
 }
 
-// EvaluarLotes — Esqueleto de Avance 1.
-// Ejecuta una evaluación secuencial básica sobre los datos de ejemplo según el contrato OpenAPI.
-// TODO(Avance 2): Implementar la descomposición de datos por lotes con Worker Pool en Go
-// (goroutines, canales jobs/results y sync.WaitGroup) para comparar modo=secuencial vs modo=paralelo.
+type batchJob struct {
+	idx     int
+	activos []domain.ActivoInsumo
+}
+
+type batchResult struct {
+	idx     int
+	ordenes []domain.OrdenMantenimiento
+}
+
+// EvaluarLotes ejecuta la evaluación predictiva de activos en dos modos comparables:
+//   - "secuencial": línea base en 1 goroutine (W=1).
+//   - "paralelo": descomposición por lotes con Worker Pool en Go (canales jobs/results + sync.WaitGroup).
+//
+// Ambos modos son determinísticos y producen exactamente los mismos puntajes, prioridades y costos
+// en el mismo orden de activos.
 func EvaluarLotes(snap SnapshotInsumos, params EvalParams) EvalResult {
 	start := time.Now()
 	if len(snap.Activos) == 0 {
-		return EvalResult{Ordenes: []domain.OrdenMantenimiento{}, DuracionMs: 0, Workers: 1}
+		modo := params.Modo
+		if modo != "secuencial" {
+			modo = "paralelo"
+		}
+		return EvalResult{
+			Ordenes:    []domain.OrdenMantenimiento{},
+			DuracionMs: 0,
+			DuracionNs: 0,
+			Workers:    1,
+			Modo:       modo,
+		}
 	}
 
-	ordenes := evaluarSublote(snap, snap.Activos, params.UmbralRiesgo, params.Now)
+	// Línea base secuencial (W = 1)
+	if params.Modo == "secuencial" || params.Workers <= 1 {
+		ordenes := evaluarSublote(snap, snap.Activos, params.UmbralRiesgo, params.Now)
+		elapsed := time.Since(start)
+		return EvalResult{
+			Ordenes:    ordenes,
+			DuracionMs: elapsed.Milliseconds(),
+			DuracionNs: elapsed.Nanoseconds(),
+			Workers:    1,
+			Modo:       "secuencial",
+		}
+	}
+
+	// Versión paralela: descomposición de datos por lotes + Worker Pool
+	workers := params.Workers
+	if workers > 64 {
+		workers = 64
+	}
+
+	batchSize := params.TamanoLote
+	if batchSize <= 0 {
+		// 4 sublotes por worker para balanceo dinámico de carga (acotado entre 1 y 64)
+		batchSize = (len(snap.Activos) + (workers*4 - 1)) / (workers * 4)
+		if batchSize < 1 {
+			batchSize = 1
+		}
+		if batchSize > 64 {
+			batchSize = 64
+		}
+	}
+
+	numBatches := (len(snap.Activos) + batchSize - 1) / batchSize
+	if workers > numBatches {
+		workers = numBatches
+	}
+
+	jobs := make(chan batchJob, numBatches)
+	results := make(chan batchResult, numBatches)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				parciales := evaluarSublote(snap, job.activos, params.UmbralRiesgo, params.Now)
+				results <- batchResult{idx: job.idx, ordenes: parciales}
+			}
+		}()
+	}
+
+	for b := 0; b < numBatches; b++ {
+		lo := b * batchSize
+		hi := lo + batchSize
+		if hi > len(snap.Activos) {
+			hi = len(snap.Activos)
+		}
+		jobs <- batchJob{idx: b, activos: snap.Activos[lo:hi]}
+	}
+	close(jobs)
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	// Consolidación determinística preservando el orden original de lotes
+	ordered := make([][]domain.OrdenMantenimiento, numBatches)
+	totalOrders := 0
+	for res := range results {
+		ordered[res.idx] = res.ordenes
+		totalOrders += len(res.ordenes)
+	}
+
+	merged := make([]domain.OrdenMantenimiento, 0, totalOrders)
+	for _, chunk := range ordered {
+		merged = append(merged, chunk...)
+	}
+
+	elapsed := time.Since(start)
 	return EvalResult{
-		Ordenes:    ordenes,
-		DuracionMs: time.Since(start).Milliseconds(),
-		Workers:    1,
+		Ordenes:    merged,
+		DuracionMs: elapsed.Milliseconds(),
+		DuracionNs: elapsed.Nanoseconds(),
+		Workers:    workers,
+		Modo:       "paralelo",
 	}
 }
 
@@ -88,7 +196,11 @@ func evaluarSublote(snap SnapshotInsumos, activos []domain.ActivoInsumo, umbral 
 			sPronostico = math.Min(100, math.Abs(pron.DesviacionEsperadaPct)*2.5)
 		}
 
-		puntaje := math.Min(100, 0.35*sEstado+0.25*sAlertas+0.25*sEficiencia+0.15*sPronostico)
+		puntajeBase := math.Min(100, 0.35*sEstado+0.25*sAlertas+0.25*sEficiencia+0.15*sPronostico)
+
+		// Simulación predictiva determinística de confiabilidad Weibull (Monte Carlo por activo)
+		riesgoWeibull := simularRiesgoWeibull(activo.ID, puntajeBase, eficienciaPct, pron.DesviacionEsperadaPct)
+		puntaje := math.Min(100, 0.85*puntajeBase+0.15*riesgoWeibull)
 		puntaje = math.Round(puntaje*100) / 100
 
 		if puntaje < umbral {
@@ -126,6 +238,50 @@ func evaluarSublote(snap SnapshotInsumos, activos []domain.ActivoInsumo, umbral 
 		})
 	}
 	return out
+}
+
+// simularRiesgoWeibull ejecuta una simulación Monte Carlo determinística (250 escenarios)
+// basada en confiabilidad Weibull para estimar la probabilidad de falla a 30 días (0-100).
+// La semilla deriva únicamente del activoID para garantizar resultados idénticos entre
+// la ejecución secuencial y la paralela.
+func simularRiesgoWeibull(activoID string, puntajeBase, eficienciaPct, devPron float64) float64 {
+	const escenarios = 250
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(activoID))
+	state := h.Sum64()
+	if state == 0 {
+		state = 0x9e3779b97f4a7c15
+	}
+
+	// Parámetro de forma k (desgaste creciente > 1) y escala eta (días medios hasta falla)
+	k := 1.45 + (100.0-clamp(eficienciaPct, 10, 100))*0.012
+	stress := clamp(puntajeBase/100.0, 0.05, 1.0)
+	if devPron < 0 {
+		stress = clamp(stress+math.Abs(devPron)/200.0, 0.05, 1.25)
+	}
+	eta := 240.0 / (0.35 + stress*3.2)
+
+	var accumProb float64
+	for i := 0; i < escenarios; i++ {
+		// PRNG xorshift64* determinístico sin estado global compartido
+		state ^= state >> 12
+		state ^= state << 25
+		state ^= state >> 27
+		u := float64((state*2685821657736338717)>>11) / float64(1<<53)
+		if u < 1e-6 {
+			u = 1e-6
+		}
+		if u > 1.0-1e-6 {
+			u = 1.0 - 1e-6
+		}
+
+		// Perturbación operativa en el horizonte de 30 días y función de riesgo Weibull: F(t) = 1 - exp(-(t/eta)^k)
+		tHorizonte := 30.0 * (0.75 + 0.5*u)
+		ratio := tHorizonte / (eta * (0.85 + 0.3*(1.0-u)))
+		cdf := 1.0 - math.Exp(-math.Pow(ratio, k))
+		accumProb += cdf
+	}
+	return clamp((accumProb/float64(escenarios))*100.0, 0, 100)
 }
 
 func scoreEstado(estado string) float64 {
@@ -217,4 +373,3 @@ func clamp(v, minV, maxV float64) float64 {
 	}
 	return v
 }
-

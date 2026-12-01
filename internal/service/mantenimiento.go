@@ -149,13 +149,6 @@ func (s *MantenimientoService) GenerarOrdenes(
 		}
 	}
 
-	// En Avance 1 (esqueleto), la ejecución es secuencial (workers=1).
-	// En Avance 2 se habilitará el Worker Pool paralelo para modo=paralelo.
-	modoEjecutado := "secuencial"
-	if eval.Workers > 1 {
-		modoEjecutado = "paralelo"
-	}
-
 	return domain.ResultadoGeneracionOrdenes{
 		LoteID:              loteID,
 		ActivosEvaluados:    len(activos),
@@ -164,7 +157,7 @@ func (s *MantenimientoService) GenerarOrdenes(
 		ResumenPorPrioridad: resumen,
 		Ordenes:             eval.Ordenes,
 		Metricas: domain.MetricasProcesamiento{
-			Modo:       modoEjecutado,
+			Modo:       eval.Modo,
 			Workers:    eval.Workers,
 			Elementos:  len(activos),
 			DuracionMs: eval.DuracionMs,
