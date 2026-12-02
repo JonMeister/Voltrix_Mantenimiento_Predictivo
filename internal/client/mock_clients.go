@@ -18,11 +18,11 @@ func NewMockUpstreamClient() *MockUpstreamClient {
 func (m *MockUpstreamClient) catalog() []domain.ActivoInsumo {
 	return []domain.ActivoInsumo{
 		{ID: "PL-001-PS-01", PlantaID: "PL-001", TipoActivo: "panel_solar", EstadoOperativo: "operativo", CapacidadNominalKw: 12.5},
-		{ID: "PL-001-PS-07", PlantaID: "PL-001", TipoActivo: "panel_solar", EstadoOperativo: "degradado", CapacidadNominalKw: 12.5},
+		{ID: "PL-001-PS-07", PlantaID: "PL-001", TipoActivo: "panel_solar", EstadoOperativo: "operativo", CapacidadNominalKw: 12.5},
 		{ID: "PL-001-BB-01", PlantaID: "PL-001", TipoActivo: "banco_baterias", EstadoOperativo: "operativo", CapacidadNominalKw: 50.0},
 		{ID: "PL-002-TB-02", PlantaID: "PL-002", TipoActivo: "turbina_eolica", EstadoOperativo: "operativo", CapacidadNominalKw: 80.0},
 		{ID: "PL-002-BB-01", PlantaID: "PL-002", TipoActivo: "banco_baterias", EstadoOperativo: "fuera_de_servicio", CapacidadNominalKw: 60.0},
-		{ID: "PL-003-PS-04", PlantaID: "PL-003", TipoActivo: "panel_solar", EstadoOperativo: "degradado", CapacidadNominalKw: 15.0},
+		{ID: "PL-003-PS-04", PlantaID: "PL-003", TipoActivo: "panel_solar", EstadoOperativo: "operativo", CapacidadNominalKw: 15.0},
 	}
 }
 

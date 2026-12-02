@@ -126,7 +126,7 @@ type ActivoInsumo struct {
 	ID                 string
 	PlantaID           string
 	TipoActivo         string // normalizado: panel_solar | turbina_eolica | banco_baterias
-	EstadoOperativo    string // operativo | degradado | fuera_de_servicio | en_mantenimiento | falla
+	EstadoOperativo    string // operativo | en_mantenimiento | fuera_de_servicio (enum real de Equipo 1)
 	CapacidadNominalKw float64
 }
 

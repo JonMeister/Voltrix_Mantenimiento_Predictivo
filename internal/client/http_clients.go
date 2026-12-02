@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JonMeister/Voltrix_Mantenimiento_Predictivo/internal/domain"
@@ -196,7 +197,9 @@ func (c *HTTPUpstreamClient) ObtenerAlertas(ctx context.Context, plantaIDs []str
 	}
 
 	targets := plantaIDs
-	if len(targets) == 0 {
+	// resumenPorActivo en Equipo 3 viene sin paginar: cuando hay muchas plantas,
+	// 1 sola llamada global evita decenas de peticiones HTTP redundantes.
+	if len(targets) == 0 || len(targets) > 5 {
 		targets = []string{""}
 	}
 	fromSummary := make(map[string]bool)
@@ -266,6 +269,7 @@ type repAgregadoDTO struct {
 
 type repPaginaDTO struct {
 	Datos []repAgregadoDTO `json:"datos"`
+	Total int              `json:"total"`
 }
 
 func (c *HTTPUpstreamClient) ObtenerReportes(ctx context.Context, plantaIDs []string, desde, hasta time.Time) (map[string]domain.HistoricoGeneracionActivo, error) {
@@ -275,44 +279,52 @@ func (c *HTTPUpstreamClient) ObtenerReportes(ctx context.Context, plantaIDs []st
 	}
 
 	targets := plantaIDs
-	if len(targets) == 0 {
+	// Cuando hay muchas plantas, 1 consulta global paginada evita N peticiones HTTP secuenciales.
+	if len(targets) == 0 || len(targets) > 5 {
 		targets = []string{""}
 	}
 	factorSum := make(map[string]float64)
 	factorCnt := make(map[string]int)
 
+	const pageSize = 200
 	for _, pid := range targets {
-		q := url.Values{}
-		q.Set("granularidad", "dia")
-		q.Set("limit", "200")
-		if pid != "" {
-			q.Set("plantaId", pid)
-		}
-		if !desde.IsZero() {
-			q.Set("desde", desde.Format(time.RFC3339))
-		}
-		if !hasta.IsZero() {
-			q.Set("hasta", hasta.Format(time.RFC3339))
-		}
-		endpoint := fmt.Sprintf("%s/reportes/generacion?%s", c.urlReportes, q.Encode())
-		var page repPaginaDTO
-		if err := c.doGet(ctx, "equipo-4", endpoint, &page); err != nil {
-			return nil, err
-		}
-		for _, item := range page.Datos {
-			key := item.PlantaID
-			if item.ActivoID != nil && *item.ActivoID != "" {
-				key = *item.ActivoID
+		for offset := 0; ; offset += pageSize {
+			q := url.Values{}
+			q.Set("granularidad", "dia")
+			q.Set("limit", fmt.Sprintf("%d", pageSize))
+			q.Set("offset", fmt.Sprintf("%d", offset))
+			if pid != "" {
+				q.Set("plantaId", pid)
 			}
-			cur := out[key]
-			cur.SerieKwh = append(cur.SerieKwh, item.EnergiaKwh)
-			if item.FactorPlanta != nil {
-				// Factor de planta solar/eólico típico nominal ~0.35 -> escalamos a eficiencia %
-				eff := math.Min(100, (*item.FactorPlanta/0.35)*100)
-				factorSum[key] += eff
-				factorCnt[key]++
+			if !desde.IsZero() {
+				q.Set("desde", desde.Format(time.RFC3339))
 			}
-			out[key] = cur
+			if !hasta.IsZero() {
+				q.Set("hasta", hasta.Format(time.RFC3339))
+			}
+			endpoint := fmt.Sprintf("%s/reportes/generacion?%s", c.urlReportes, q.Encode())
+			var page repPaginaDTO
+			if err := c.doGet(ctx, "equipo-4", endpoint, &page); err != nil {
+				return nil, err
+			}
+			for _, item := range page.Datos {
+				key := item.PlantaID
+				if item.ActivoID != nil && *item.ActivoID != "" {
+					key = *item.ActivoID
+				}
+				cur := out[key]
+				cur.SerieKwh = append(cur.SerieKwh, item.EnergiaKwh)
+				if item.FactorPlanta != nil {
+					// Factor de planta solar/eólico típico nominal ~0.35 -> escalamos a eficiencia %
+					eff := math.Min(100, (*item.FactorPlanta/0.35)*100)
+					factorSum[key] += eff
+					factorCnt[key]++
+				}
+				out[key] = cur
+			}
+			if len(page.Datos) < pageSize || (page.Total > 0 && offset+len(page.Datos) >= page.Total) {
+				break
+			}
 		}
 	}
 
@@ -347,31 +359,67 @@ func (c *HTTPUpstreamClient) ObtenerPronosticos(ctx context.Context, plantaIDs [
 		return out, nil
 	}
 
+	// Consultas concurrentes acotadas (hasta 8 en paralelo) para evitar cuello de botella
+	// secuencial cuando el inventario incluye decenas de plantas.
+	const maxConc = 8
+	sem := make(chan struct{}, maxConc)
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+
 	for _, pid := range plantaIDs {
-		endpoint := fmt.Sprintf("%s/pronosticos/%s", c.urlPronosticos, url.PathEscape(pid))
-		var dto pronPlantaDTO
-		if err := c.doGet(ctx, "equipo-5", endpoint, &dto); err != nil {
-			return nil, err
-		}
-		if len(dto.Valores) == 0 {
-			continue
-		}
-		var sum float64
-		for _, v := range dto.Valores {
-			sum += v.GeneracionKwh
-		}
-		avg := sum / float64(len(dto.Valores))
-		first := dto.Valores[0].GeneracionKwh
-		last := dto.Valores[len(dto.Valores)-1].GeneracionKwh
-		var devPct float64
-		if first > 0 {
-			devPct = ((last - first) / first) * 100.0
-		}
-		out[pid] = domain.PronosticoPlantaInsumo{
-			PlantaID:              pid,
-			DesviacionEsperadaPct: devPct,
-			PromedioProyectadoKwh: avg,
-		}
+		pid := pid
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			mu.Lock()
+			failed := firstErr != nil
+			mu.Unlock()
+			if failed {
+				return
+			}
+
+			endpoint := fmt.Sprintf("%s/pronosticos/%s", c.urlPronosticos, url.PathEscape(pid))
+			var dto pronPlantaDTO
+			if err := c.doGet(ctx, "equipo-5", endpoint, &dto); err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			if len(dto.Valores) == 0 {
+				return
+			}
+			var sum float64
+			for _, v := range dto.Valores {
+				sum += v.GeneracionKwh
+			}
+			avg := sum / float64(len(dto.Valores))
+			first := dto.Valores[0].GeneracionKwh
+			last := dto.Valores[len(dto.Valores)-1].GeneracionKwh
+			var devPct float64
+			if first > 0 {
+				devPct = ((last - first) / first) * 100.0
+			}
+			mu.Lock()
+			out[pid] = domain.PronosticoPlantaInsumo{
+				PlantaID:              pid,
+				DesviacionEsperadaPct: devPct,
+				PromedioProyectadoKwh: avg,
+			}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return out, nil
 }

@@ -15,7 +15,7 @@ func buildSyntheticSnapshot(n int) SnapshotInsumos {
 	pronosticos := make(map[string]domain.PronosticoPlantaInsumo, 20)
 
 	tipos := []string{"panel_solar", "turbina_eolica", "banco_baterias"}
-	estados := []string{"operativo", "degradado", "fuera_de_servicio", "operativo", "en_mantenimiento"}
+	estados := []string{"operativo", "operativo", "fuera_de_servicio", "operativo", "en_mantenimiento"}
 
 	for p := 1; p <= 20; p++ {
 		pid := fmt.Sprintf("PL-%03d", p)

@@ -23,7 +23,7 @@ INSERT INTO ordenes_mantenimiento (
     '2026-11-19T14:00:00Z',
     NULL,
     NULL,
-    '{"estadoActivo":"degradado","alertasActivas":3,"alertasCriticas":2,"eficienciaHistoricaPct":75.7,"desviacionPronosticoPct":-18.2}'::jsonb
+    '{"estadoActivo":"operativo","alertasActivas":3,"alertasCriticas":2,"eficienciaHistoricaPct":75.7,"desviacionPronosticoPct":-18.2}'::jsonb
 ),
 (
     'OM-20261115-002',

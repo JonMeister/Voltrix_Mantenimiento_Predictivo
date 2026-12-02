@@ -20,7 +20,7 @@ func buildSnapshot(n int) workerpool.SnapshotInsumos {
 	pronosticos := make(map[string]domain.PronosticoPlantaInsumo, 25)
 
 	tipos := []string{"panel_solar", "turbina_eolica", "banco_baterias"}
-	estados := []string{"operativo", "degradado", "fuera_de_servicio", "operativo", "en_mantenimiento"}
+	estados := []string{"operativo", "operativo", "fuera_de_servicio", "operativo", "en_mantenimiento"}
 
 	for p := 1; p <= 25; p++ {
 		pid := fmt.Sprintf("PL-%03d", p)
@@ -49,9 +49,14 @@ func buildSnapshot(n int) workerpool.SnapshotInsumos {
 			}
 		}
 		eff := 95.0 - float64((i*13)%45)
+		// Serie histórica diaria de 30 días (rango mensual real de Reportes)
+		serie := make([]float64, 30)
+		for d := 0; d < 30; d++ {
+			serie[d] = eff + 10.0 - float64(d)*0.45
+		}
 		reportes[aid] = domain.HistoricoGeneracionActivo{
 			EficienciaPct: eff,
-			SerieKwh:      []float64{eff + 6, eff + 3, eff, eff - 2, eff - 4},
+			SerieKwh:      serie,
 		}
 	}
 
@@ -80,7 +85,7 @@ func parseInts(csv string) []int {
 }
 
 func main() {
-	sizesFlag := flag.String("sizes", "1270,5000,10000", "Tamaños de lote de activos separados por coma")
+	sizesFlag := flag.String("sizes", "20000,100000,250000", "Tamaños de lote de activos separados por coma")
 	workersFlag := flag.String("workers", "1,2,4,8", "Cantidades de workers separadas por coma (1 = línea base secuencial)")
 	reps := flag.Int("reps", 5, "Repeticiones por configuración (se reporta mediana)")
 	flag.Parse()

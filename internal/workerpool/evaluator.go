@@ -2,7 +2,6 @@ package workerpool
 
 import (
 	"fmt"
-	"hash/fnv"
 	"math"
 	"strings"
 	"sync"
@@ -173,7 +172,7 @@ func evaluarSublote(snap SnapshotInsumos, activos []domain.ActivoInsumo, umbral 
 		if alerta.AlertasActivas == 0 {
 			alerta = snap.Alertas[activo.PlantaID]
 		}
-		sAlertas := math.Min(100, float64(alerta.AlertasActivas*10+alerta.AlertasCriticas*25))
+		sAlertas := math.Min(100, float64(alerta.AlertasActivas*20+alerta.AlertasCriticas*50))
 
 		rep, hasRep := snap.Reportes[activo.ID]
 		if !hasRep {
@@ -181,26 +180,44 @@ func evaluarSublote(snap SnapshotInsumos, activos []domain.ActivoInsumo, umbral 
 		}
 		eficienciaPct := 90.0
 		pendientePenal := 0.0
+		var avgHistKwh float64
 		if hasRep {
 			eficienciaPct = rep.EficienciaPct
 			slope := linearSlope(rep.SerieKwh)
 			if slope < 0 {
 				pendientePenal = math.Min(30, math.Abs(slope)*3.0)
 			}
+			avgHistKwh = meanSlice(rep.SerieKwh)
 		}
 		sEficiencia := clamp((100.0-eficienciaPct)*1.5+pendientePenal, 0, 100)
 
 		pron := snap.Pronosticos[activo.PlantaID]
+		devPron := pron.DesviacionEsperadaPct
+		// Si contamos con histórico diario (Equipo 4) y promedio proyectado (Equipo 5),
+		// medimos también la caída proyectada respecto al promedio histórico real.
+		if avgHistKwh > 0 && pron.PromedioProyectadoKwh > 0 {
+			devVsHist := clamp(((pron.PromedioProyectadoKwh-avgHistKwh)/avgHistKwh)*100.0, -100, 100)
+			if devVsHist < devPron {
+				devPron = devVsHist
+			}
+		}
 		sPronostico := 0.0
-		if pron.DesviacionEsperadaPct < 0 {
-			sPronostico = math.Min(100, math.Abs(pron.DesviacionEsperadaPct)*2.5)
+		if devPron < 0 {
+			sPronostico = math.Min(100, math.Abs(devPron)*2.0)
 		}
 
-		puntajeBase := math.Min(100, 0.35*sEstado+0.25*sAlertas+0.25*sEficiencia+0.15*sPronostico)
+		// Pesos predictivos: Alertas 35%, Eficiencia 25%, Estado 25%, Pronóstico 15%
+		puntaje := math.Min(100, 0.25*sEstado+0.35*sAlertas+0.25*sEficiencia+0.15*sPronostico)
 
-		// Simulación predictiva determinística de confiabilidad Weibull (Monte Carlo por activo)
-		riesgoWeibull := simularRiesgoWeibull(activo.ID, puntajeBase, eficienciaPct, pron.DesviacionEsperadaPct)
-		puntaje := math.Min(100, 0.85*puntajeBase+0.15*riesgoWeibull)
+		// Reglas de seguridad operativa: fuera_de_servicio -> mínimo crítico (85); alerta crítica -> mínimo ordenable (50)
+		if strings.ToLower(activo.EstadoOperativo) == "fuera_de_servicio" {
+			if puntaje < 85.0 {
+				puntaje = 85.0
+			}
+		} else if alerta.AlertasCriticas > 0 && puntaje < 50.0 {
+			puntaje = 50.0
+		}
+
 		puntaje = math.Round(puntaje*100) / 100
 
 		if puntaje < umbral {
@@ -209,7 +226,7 @@ func evaluarSublote(snap SnapshotInsumos, activos []domain.ActivoInsumo, umbral 
 
 		prioridad, tipoMant, factor, diasPlazo := clasificar(puntaje)
 		costo := math.Round(costoBaseCOP(activo.TipoActivo) * factor)
-		motivo := construirMotivo(activo.EstadoOperativo, alerta, eficienciaPct, pron.DesviacionEsperadaPct)
+		motivo := construirMotivo(activo.EstadoOperativo, alerta, eficienciaPct, devPron)
 
 		shortUUID := strings.ToUpper(strings.ReplaceAll(uuid.New().String(), "-", "")[:8])
 		ordenID := fmt.Sprintf("OM-%s-%s", now.UTC().Format("20060102"), shortUUID)
@@ -233,66 +250,18 @@ func evaluarSublote(snap SnapshotInsumos, activos []domain.ActivoInsumo, umbral 
 				AlertasActivas:          alerta.AlertasActivas,
 				AlertasCriticas:         alerta.AlertasCriticas,
 				EficienciaHistoricaPct:  math.Round(eficienciaPct*10) / 10,
-				DesviacionPronosticoPct: math.Round(pron.DesviacionEsperadaPct*10) / 10,
+				DesviacionPronosticoPct: math.Round(devPron*10) / 10,
 			},
 		})
 	}
 	return out
 }
 
-// simularRiesgoWeibull ejecuta una simulación Monte Carlo determinística (250 escenarios)
-// basada en confiabilidad Weibull para estimar la probabilidad de falla a 30 días (0-100).
-// La semilla deriva únicamente del activoID para garantizar resultados idénticos entre
-// la ejecución secuencial y la paralela.
-func simularRiesgoWeibull(activoID string, puntajeBase, eficienciaPct, devPron float64) float64 {
-	const escenarios = 250
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(activoID))
-	state := h.Sum64()
-	if state == 0 {
-		state = 0x9e3779b97f4a7c15
-	}
-
-	// Parámetro de forma k (desgaste creciente > 1) y escala eta (días medios hasta falla)
-	k := 1.45 + (100.0-clamp(eficienciaPct, 10, 100))*0.012
-	stress := clamp(puntajeBase/100.0, 0.05, 1.0)
-	if devPron < 0 {
-		stress = clamp(stress+math.Abs(devPron)/200.0, 0.05, 1.25)
-	}
-	eta := 240.0 / (0.35 + stress*3.2)
-
-	var accumProb float64
-	for i := 0; i < escenarios; i++ {
-		// PRNG xorshift64* determinístico sin estado global compartido
-		state ^= state >> 12
-		state ^= state << 25
-		state ^= state >> 27
-		u := float64((state*2685821657736338717)>>11) / float64(1<<53)
-		if u < 1e-6 {
-			u = 1e-6
-		}
-		if u > 1.0-1e-6 {
-			u = 1.0 - 1e-6
-		}
-
-		// Perturbación operativa en el horizonte de 30 días y función de riesgo Weibull: F(t) = 1 - exp(-(t/eta)^k)
-		tHorizonte := 30.0 * (0.75 + 0.5*u)
-		ratio := tHorizonte / (eta * (0.85 + 0.3*(1.0-u)))
-		cdf := 1.0 - math.Exp(-math.Pow(ratio, k))
-		accumProb += cdf
-	}
-	return clamp((accumProb/float64(escenarios))*100.0, 0, 100)
-}
-
 func scoreEstado(estado string) float64 {
-	switch strings.ToLower(estado) {
-	case "falla", "fuera_de_servicio":
+	if strings.ToLower(estado) == "fuera_de_servicio" {
 		return 100
-	case "degradado":
-		return 65
-	default:
-		return 10
 	}
+	return 10
 }
 
 func clasificar(puntaje float64) (prioridad, tipo string, factor float64, diasPlazo int) {
@@ -341,10 +310,8 @@ func linearSlope(series []float64) float64 {
 
 func construirMotivo(estado string, alerta domain.ResumenAlertasActivo, eficienciaPct, devPron float64) string {
 	var parts []string
-	if estado == "fuera_de_servicio" || estado == "falla" {
-		parts = append(parts, "activo en estado "+estado)
-	} else if estado == "degradado" {
-		parts = append(parts, "estado operativo degradado")
+	if estado == "fuera_de_servicio" {
+		parts = append(parts, "activo en estado fuera_de_servicio")
 	}
 	if alerta.AlertasCriticas > 0 {
 		parts = append(parts, fmt.Sprintf("%d alertas críticas activas", alerta.AlertasCriticas))
@@ -372,4 +339,15 @@ func clamp(v, minV, maxV float64) float64 {
 		return maxV
 	}
 	return v
+}
+
+func meanSlice(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	var sum float64
+	for _, v := range vals {
+		sum += v
+	}
+	return sum / float64(len(vals))
 }
