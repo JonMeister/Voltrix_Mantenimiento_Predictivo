@@ -4,7 +4,7 @@ Servicio backend de **Mantenimiento Predictivo** para la plataforma distribuida 
 
 - **Integrantes:** Brandon Alexis Franco, Jonathan Aristizábal, Mateo Noguera, Isabella Bermúdez, Juan Marín.
 - **Stack:** Go 1.22+ · PostgreSQL 16 Alpine · Docker / Docker Compose · Kubernetes (Floci EKS) · Terraform (IaC).
-- **Imagen Docker Hub:** `jonmeister/voltrix-mantenimiento-api` (controlada por `SERVICE_VERSION`, por defecto `1.0.0`).
+- **Imagen Docker Hub:** `jonmeister/voltrix-mantenimiento-api` (controlada por `SERVICE_VERSION`, por defecto `1.2.0`).
 - **Contrato OpenAPI 3.0.3:** [openapi.yaml](./openapi.yaml) (`GET /openapi.yaml` y Redoc en `GET /docs`).
 
 ---
@@ -13,12 +13,15 @@ Servicio backend de **Mantenimiento Predictivo** para la plataforma distribuida 
 
 ```text
 Voltrix_Mantenimiento/
-├── cmd/api/                   # Punto de entrada HTTP
+├── cmd/
+│   ├── api/                   # Punto de entrada HTTP
+│   └── bench/                 # CLI reproducible de benchmark (secuencial vs. Worker Pool)
+├── benchmarks/                # Resultados versionados (README.md y results.json)
 ├── internal/
 │   ├── config/                # Configuración por variables de entorno
 │   ├── domain/                # DTOs OpenAPI 3.0.3 y validaciones
 │   ├── client/                # Adaptadores HTTP (Equipos 1, 3, 4 y 5) + mock Avance 1
-│   ├── workerpool/            # Motor de evaluación de riesgo
+│   ├── workerpool/            # Motor de evaluación de riesgo (secuencial y paralelo)
 │   ├── repository/            # PostgreSQL 16 (pgx/v5) y migraciones
 │   ├── service/               # Orquestación y generación de órdenes
 │   └── handler/               # Endpoints REST, trazabilidad JSON y semáforo 429
@@ -175,4 +178,20 @@ KUBECONFIG=kubeconfig.floci kubectl port-forward svc/mantenimiento-svc 8088:8080
 # Terminal 2: probar API en Kubernetes
 curl -s http://localhost:8088/health | python3 -m json.tool --no-ensure-ascii
 KUBECONFIG=kubeconfig.floci kubectl logs -f -l app=voltrix-mantenimiento --tail=50
+```
+
+---
+
+## 4. Pruebas Unitarias y Benchmark Local (Secuencial vs. Worker Pool)
+
+Los resultados completos de referencia (hardware, mediana, desviación estándar, *Speedup*, eficiencia, desglose de *overhead* y verificación 1 a 1 de equivalencia) se encuentran versionados en [benchmarks/README.md](./benchmarks/README.md) y [benchmarks/results.json](./benchmarks/results.json).
+
+```bash
+# Pruebas unitarias (incluye equivalencia secuencial vs. paralelo para W=1,2,4,8,16)
+docker run --rm -v "$PWD":/src -w /src golang:1.22-alpine sh -c "go vet ./... && go test -v ./..."
+
+# Reproducir benchmark local completo
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e GOCACHE=/tmp/gocache \
+  -v "$PWD":/src -w /src golang:1.22-alpine \
+  go run ./cmd/bench -sizes 1270,20000,100000,250000 -workers 1,2,4,8,12,16 -reps 7
 ```

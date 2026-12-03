@@ -29,11 +29,17 @@ type EvalParams struct {
 }
 
 type EvalResult struct {
-	Ordenes    []domain.OrdenMantenimiento
-	DuracionMs int64
-	DuracionNs int64
-	Workers    int
-	Modo       string
+	Ordenes      []domain.OrdenMantenimiento
+	DuracionMs   int64
+	DuracionNs   int64
+	ComputeMaxNs int64 // Tiempo de cómputo puro del worker más lento (ruta crítica de cómputo)
+	ComputeAvgNs int64 // Tiempo promedio de cómputo puro por worker
+	MergeNs      int64 // Tiempo secuencial de consolidación final (ordered -> merged)
+	OverheadNs   int64 // DuracionNs - ComputeMaxNs - MergeNs (canales, goroutines, despacho y sincronización)
+	NumLotes     int
+	TamanoLote   int
+	Workers      int
+	Modo         string
 }
 
 type batchJob struct {
@@ -68,21 +74,31 @@ func EvaluarLotes(snap SnapshotInsumos, params EvalParams) EvalResult {
 		}
 	}
 
-	// Línea base secuencial (W = 1)
-	if params.Modo == "secuencial" || params.Workers <= 1 {
+	// Línea base secuencial pura (sin canales, goroutines ni consolidación)
+	if params.Modo == "secuencial" || (params.Modo != "paralelo" && params.Workers <= 1) {
 		ordenes := evaluarSublote(snap, snap.Activos, params.UmbralRiesgo, params.Now)
 		elapsed := time.Since(start)
+		ns := elapsed.Nanoseconds()
 		return EvalResult{
-			Ordenes:    ordenes,
-			DuracionMs: elapsed.Milliseconds(),
-			DuracionNs: elapsed.Nanoseconds(),
-			Workers:    1,
-			Modo:       "secuencial",
+			Ordenes:      ordenes,
+			DuracionMs:   elapsed.Milliseconds(),
+			DuracionNs:   ns,
+			ComputeMaxNs: ns,
+			ComputeAvgNs: ns,
+			MergeNs:      0,
+			OverheadNs:   0,
+			NumLotes:     1,
+			TamanoLote:   len(snap.Activos),
+			Workers:      1,
+			Modo:         "secuencial",
 		}
 	}
 
 	// Versión paralela: descomposición de datos por lotes + Worker Pool
 	workers := params.Workers
+	if workers < 1 {
+		workers = 1
+	}
 	if workers > 64 {
 		workers = 64
 	}
@@ -106,16 +122,22 @@ func EvaluarLotes(snap SnapshotInsumos, params EvalParams) EvalResult {
 
 	jobs := make(chan batchJob, numBatches)
 	results := make(chan batchResult, numBatches)
+	workerComputeNs := make([]int64, workers)
 
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for w := 0; w < workers; w++ {
+		workerID := w
 		go func() {
 			defer wg.Done()
+			var localComputeNs int64
 			for job := range jobs {
+				t0 := time.Now()
 				parciales := evaluarSublote(snap, job.activos, params.UmbralRiesgo, params.Now)
+				localComputeNs += time.Since(t0).Nanoseconds()
 				results <- batchResult{idx: job.idx, ordenes: parciales}
 			}
+			workerComputeNs[workerID] = localComputeNs
 		}()
 	}
 
@@ -142,18 +164,42 @@ func EvaluarLotes(snap SnapshotInsumos, params EvalParams) EvalResult {
 		totalOrders += len(res.ordenes)
 	}
 
+	mergeStart := time.Now()
 	merged := make([]domain.OrdenMantenimiento, 0, totalOrders)
 	for _, chunk := range ordered {
 		merged = append(merged, chunk...)
 	}
+	end := time.Now()
 
-	elapsed := time.Since(start)
+	elapsed := end.Sub(start)
+	elapsedNs := elapsed.Nanoseconds()
+	mergeNs := end.Sub(mergeStart).Nanoseconds()
+
+	var computeMaxNs, computeSumNs int64
+	for _, cns := range workerComputeNs {
+		computeSumNs += cns
+		if cns > computeMaxNs {
+			computeMaxNs = cns
+		}
+	}
+	computeAvgNs := computeSumNs / int64(workers)
+	overheadNs := elapsedNs - computeMaxNs - mergeNs
+	if overheadNs < 0 {
+		overheadNs = 0
+	}
+
 	return EvalResult{
-		Ordenes:    merged,
-		DuracionMs: elapsed.Milliseconds(),
-		DuracionNs: elapsed.Nanoseconds(),
-		Workers:    workers,
-		Modo:       "paralelo",
+		Ordenes:      merged,
+		DuracionMs:   elapsed.Milliseconds(),
+		DuracionNs:   elapsedNs,
+		ComputeMaxNs: computeMaxNs,
+		ComputeAvgNs: computeAvgNs,
+		MergeNs:      mergeNs,
+		OverheadNs:   overheadNs,
+		NumLotes:     numBatches,
+		TamanoLote:   batchSize,
+		Workers:      workers,
+		Modo:         "paralelo",
 	}
 }
 

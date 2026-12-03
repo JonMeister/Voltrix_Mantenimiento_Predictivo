@@ -76,7 +76,9 @@ func TestEvaluarLotes_EquivalenciaSecuencialYParalelo(t *testing.T) {
 		t.Fatalf("se esperaban órdenes generadas en el snapshot sintético")
 	}
 
-	for _, w := range []int{2, 4, 8} {
+	// Verificamos equivalencia exacta para W=1 (pool), 2, 4, 8 y 16 (incluyendo tamaños no divisibles).
+	// Nota: únicamente orden.ID usa UUID aleatorio por ejecución; todos los campos de negocio y el orden coinciden 1 a 1.
+	for _, w := range []int{1, 2, 4, 8, 16} {
 		par := EvaluarLotes(snap, EvalParams{
 			Modo:         "paralelo",
 			Workers:      w,
@@ -92,7 +94,16 @@ func TestEvaluarLotes_EquivalenciaSecuencialYParalelo(t *testing.T) {
 		}
 		for i := range seq.Ordenes {
 			a, b := seq.Ordenes[i], par.Ordenes[i]
-			if a.ActivoID != b.ActivoID || a.PuntajeRiesgo != b.PuntajeRiesgo || a.Prioridad != b.Prioridad || a.CostoEstimado != b.CostoEstimado {
+			if a.ActivoID != b.ActivoID ||
+				a.PlantaID != b.PlantaID ||
+				a.TipoActivo != b.TipoActivo ||
+				a.TipoMantenimiento != b.TipoMantenimiento ||
+				a.Prioridad != b.Prioridad ||
+				a.Estado != b.Estado ||
+				a.PuntajeRiesgo != b.PuntajeRiesgo ||
+				a.CostoEstimado != b.CostoEstimado ||
+				a.Motivo != b.Motivo ||
+				a.FechaProgramada != b.FechaProgramada {
 				t.Fatalf("W=%d índice %d difiere: seq=%+v vs par=%+v", w, i, a, b)
 			}
 		}
