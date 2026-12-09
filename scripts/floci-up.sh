@@ -210,11 +210,13 @@ EOF
 # --- 6. Manifiestos ----------------------------------------------------------
 deploy_manifests() {
   log "Aplicando manifiestos de Kubernetes"
-  local secret_out secret_changed="false"
-  secret_out="$(k apply -f "$K8S_DIR/secret.yaml")"
-  echo "$secret_out"
-  # "configured" = el secret ya existía y cambió. Los pods no recargan el secret solos.
-  if echo "$secret_out" | grep -q 'configured'; then secret_changed="true"; fi
+  local secret_changed="false" before after
+  # Se compara el valor real del secret antes y después: kubectl dice "configured" siempre
+  # que el Secret usa stringData, así que ese mensaje no sirve para detectar cambios.
+  before="$(k get secret mantenimiento-secret -o jsonpath='{.data.DATABASE_URL}' 2>/dev/null)" || true
+  k apply -f "$K8S_DIR/secret.yaml"
+  after="$(k get secret mantenimiento-secret -o jsonpath='{.data.DATABASE_URL}' 2>/dev/null)" || true
+  if [ -n "$before" ] && [ "$before" != "$after" ]; then secret_changed="true"; fi
 
   k apply -f "$K8S_DIR/configmap.yaml" -f "$K8S_DIR/postgres.yaml" \
           -f "$K8S_DIR/deployment.yaml" -f "$K8S_DIR/service.yaml"
