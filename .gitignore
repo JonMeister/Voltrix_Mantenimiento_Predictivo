@@ -73,3 +73,6 @@ postman/
 .DS_Store
 Thumbs.db
 
+#Evidencias de pruebas para floci
+evidencias/
+
