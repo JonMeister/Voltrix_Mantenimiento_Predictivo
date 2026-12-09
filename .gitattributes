@@ -1,0 +1,5 @@
+# Scripts de shell siempre con LF (si no, bash falla en Windows/WSL)
+*.sh  text eol=lf
+*.tpl text eol=lf
+*.yaml text eol=lf
+*.tf  text eol=lf
