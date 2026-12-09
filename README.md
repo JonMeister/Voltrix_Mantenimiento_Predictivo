@@ -137,47 +137,87 @@ terraform destroy
 
 ## 3. Clúster EKS en Floci y Pods Kubernetes (Componente A)
 
-### Levantar Floci y crear clúster con Terraform
+Los scripts automatizan el arranque del entorno y las pruebas de la API. Para más detalle sobre sus opciones y cada prueba, consulta [scripts/guia_script.md](./scripts/guia_script.md).
+
+### Linux o WSL
+
+Ejecuta los comandos desde la raíz del repositorio. Requieren Bash, Docker con `/var/run/docker.sock` disponible, Terraform y `kubectl`; las pruebas también requieren `curl` y Python 3.
+
+#### Despliegue
+```bash
+./scripts/floci-up.sh                 # despliega en modo mock
+./scripts/floci-up.sh --mode http     # usa las URLs de los otros equipos
+./scripts/floci-up.sh --destroy       # destruye Kubernetes y el clúster
+./scripts/floci-up.sh --destroy --remove-floci
+```
+
+#### Pruebas
+```bash
+./scripts/floci-test.sh
+./scripts/floci-test.sh --only P1,P2
+./scripts/floci-test.sh --integracion
+./scripts/floci-test.sh --stability-seconds 120
+./scripts/floci-test.sh --base-url http://IP:8080  # solo P1 y P2, sin acceso al clúster
+```
+
+#### Pruebas manuales rápidas
+```bash
+export KUBECONFIG="$PWD/kubeconfig.floci"
+kubectl get pods,svc,deployments -o wide
+kubectl port-forward svc/mantenimiento-svc 8088:8080
+curl -s http://localhost:8088/health | python3 -m json.tool --no-ensure-ascii
+kubectl logs -f -l app=voltrix-mantenimiento --tail=50
+```
+
+### Windows (PowerShell)
+
+Usa Docker Desktop en modo de contenedores Linux, PowerShell 5.1 o posterior y `docker`, `terraform` y `kubectl` en `PATH`. Para las pruebas también se requiere `curl.exe`.
+
+#### Despliegue
+```powershell
+.\scripts\floci-up.ps1
+.\scripts\floci-up.ps1 -Mode http
+.\scripts\floci-up.ps1 -Destroy
+.\scripts\floci-up.ps1 -Destroy -RemoveFloci
+```
+
+#### Pruebas
+```powershell
+.\scripts\floci-test.ps1
+.\scripts\floci-test.ps1 -Only 'P1,P2'
+.\scripts\floci-test.ps1 -Integration
+.\scripts\floci-test.ps1 -StabilitySeconds 120
+.\scripts\floci-test.ps1 -BaseUrl http://IP:8080  # solo P1 y P2
+```
+
+Las pruebas guardan sus resultados en `evidencias/floci/<fecha>/`. P3 elimina un pod para comprobar su recuperación y P6 cambia temporalmente la configuración de la API; el script la restaura al terminar.
+
+### Procedimiento manual (alternativa a `floci-up`)
+
+Si no se usa el script, primero inicia Floci y crea el clúster con Terraform:
 ```bash
 docker start floci
-# (Si no existe): docker run -d --name floci -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock floci/floci:latest
-
+# Si el contenedor no existe:
+docker run -d --name floci -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock floci/floci:latest
 cd infra/floci-eks
 terraform init
 terraform apply -auto-approve
+cd ../..
 ```
 
-### Conectar `kubectl`
+Después crea el `kubeconfig`, prepara el secreto y aplica los manifiestos de `k8s/`:
 ```bash
-cd ../..
 K8S_PORT=$(docker port floci-aws-eks-voltrix-mantenimiento-eks 6443 | head -n1 | awk -F: '{print $NF}')
 docker exec floci-aws-eks-voltrix-mantenimiento-eks cat /etc/rancher/k3s/k3s.yaml \
   | sed "s|https://127.0.0.1:6443|https://localhost:${K8S_PORT}|g" > kubeconfig.floci
 chmod 600 kubeconfig.floci
-
-KUBECONFIG=kubeconfig.floci kubectl get nodes -o wide
-```
-
-### Desplegar y probar Pods (`k8s/`)
-```bash
 cp k8s/secret.example.yaml k8s/secret.yaml
-# Edita k8s/secret.yaml (archivo ignorado por Git)
-
-KUBECONFIG=kubeconfig.floci kubectl apply \
-  -f k8s/configmap.yaml -f k8s/secret.yaml -f k8s/postgres.yaml -f k8s/deployment.yaml -f k8s/service.yaml
-
-KUBECONFIG=kubeconfig.floci kubectl rollout status deployment/mantenimiento-db
-KUBECONFIG=kubeconfig.floci kubectl rollout status deployment/mantenimiento-api
-KUBECONFIG=kubeconfig.floci kubectl get pods,svc,deployments -o wide
-```
-
-```bash
-# Terminal 1: túnel hacia el Service
-KUBECONFIG=kubeconfig.floci kubectl port-forward svc/mantenimiento-svc 8088:8080
-
-# Terminal 2: probar API en Kubernetes
-curl -s http://localhost:8088/health | python3 -m json.tool --no-ensure-ascii
-KUBECONFIG=kubeconfig.floci kubectl logs -f -l app=voltrix-mantenimiento --tail=50
+# Edita k8s/secret.yaml; está ignorado por Git.
+export KUBECONFIG="$PWD/kubeconfig.floci"
+kubectl apply -f k8s/configmap.yaml -f k8s/secret.yaml -f k8s/postgres.yaml \
+  -f k8s/deployment.yaml -f k8s/service.yaml
+kubectl rollout status deployment/mantenimiento-db
+kubectl rollout status deployment/mantenimiento-api
 ```
 
 ---
