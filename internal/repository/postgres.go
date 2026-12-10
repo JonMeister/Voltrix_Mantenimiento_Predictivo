@@ -272,7 +272,7 @@ func (r *PostgresRepository) BatchInsert(ctx context.Context, loteID string, ord
 	defer tx.Rollback(ctx)
 
 	batch := &pgx.Batch{}
-	const insertSQL = `
+	const upsertSQL = `
 		INSERT INTO ordenes_mantenimiento (
 			id, lote_id, planta_id, activo_id, tipo_activo, tipo_mantenimiento,
 			prioridad, estado, puntaje_riesgo, motivo, costo_estimado, moneda,
@@ -282,6 +282,19 @@ func (r *PostgresRepository) BatchInsert(ctx context.Context, loteID string, ord
 			$7, $8, $9, $10, $11, $12,
 			$13, $14, NULL, NULL, $15
 		)
+		ON CONFLICT (activo_id) WHERE estado IN ('programada', 'en_progreso')
+		DO UPDATE SET
+			lote_id            = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.lote_id            ELSE ordenes_mantenimiento.lote_id END,
+			tipo_activo        = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.tipo_activo        ELSE ordenes_mantenimiento.tipo_activo END,
+			tipo_mantenimiento = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.tipo_mantenimiento ELSE ordenes_mantenimiento.tipo_mantenimiento END,
+			prioridad          = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.prioridad          ELSE ordenes_mantenimiento.prioridad END,
+			puntaje_riesgo     = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.puntaje_riesgo     ELSE ordenes_mantenimiento.puntaje_riesgo END,
+			motivo             = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.motivo             ELSE ordenes_mantenimiento.motivo END,
+			costo_estimado     = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.costo_estimado     ELSE ordenes_mantenimiento.costo_estimado END,
+			fecha_programada   = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.fecha_programada   ELSE ordenes_mantenimiento.fecha_programada END,
+			factores_evaluados = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.factores_evaluados ELSE ordenes_mantenimiento.factores_evaluados END,
+			actualizado_en     = CASE WHEN ordenes_mantenimiento.estado = 'programada' THEN EXCLUDED.generado_en        ELSE ordenes_mantenimiento.actualizado_en END
+		RETURNING id, estado
 	`
 
 	for _, o := range ordenes {
@@ -300,7 +313,7 @@ func (r *PostgresRepository) BatchInsert(ctx context.Context, loteID string, ord
 				return err
 			}
 		}
-		batch.Queue(insertSQL,
+		batch.Queue(upsertSQL,
 			o.ID, loteID, o.PlantaID, o.ActivoID, o.TipoActivo, o.TipoMantenimiento,
 			o.Prioridad, o.Estado, o.PuntajeRiesgo, o.Motivo, o.CostoEstimado, o.Moneda,
 			fechaProg, genEn, factoresJSON,
@@ -308,8 +321,8 @@ func (r *PostgresRepository) BatchInsert(ctx context.Context, loteID string, ord
 	}
 
 	br := tx.SendBatch(ctx, batch)
-	for range ordenes {
-		if _, err := br.Exec(); err != nil {
+	for i := range ordenes {
+		if err := br.QueryRow().Scan(&ordenes[i].ID, &ordenes[i].Estado); err != nil {
 			_ = br.Close()
 			return err
 		}

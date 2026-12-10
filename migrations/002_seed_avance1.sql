@@ -82,5 +82,5 @@ INSERT INTO ordenes_mantenimiento (
     'Calibración finalizada sin novedades.',
     '{"estadoActivo":"operativo","alertasActivas":1,"alertasCriticas":0,"eficienciaHistoricaPct":84.5,"desviacionPronosticoPct":-8.0}'::jsonb
 )
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 

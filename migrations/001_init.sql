@@ -27,3 +27,9 @@ CREATE INDEX IF NOT EXISTS idx_ordenes_estado_prioridad
 CREATE INDEX IF NOT EXISTS idx_ordenes_activo
     ON ordenes_mantenimiento (activo_id);
 
+-- Evita duplicados de órdenes abiertas (programada / en_progreso) por activo,
+-- conservando historial de órdenes completadas o canceladas para Equipo 7.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ordenes_abierta_por_activo
+    ON ordenes_mantenimiento (activo_id)
+    WHERE estado IN ('programada', 'en_progreso');
+
