@@ -7,7 +7,7 @@
 openapi: 3.0.3
 info:
   title: Voltrix Energy · Mantenimiento Predictivo
-  version: 1.0.0
+  version: 1.2.0
   description: |
     Contrato HTTP del servicio **Mantenimiento Predictivo** (Equipo 6).
 
@@ -154,7 +154,7 @@ paths:
                     fechaProgramada: '2026-11-22T09:00:00-05:00'
                     generadoEn: '2026-11-19T14:00:00Z'
                     factoresEvaluados:
-                      estadoActivo: degradado
+                      estadoActivo: operativo
                       alertasActivas: 3
                       alertasCriticas: 2
                       eficienciaHistoricaPct: 75.7
@@ -247,7 +247,7 @@ paths:
                 actualizadoEn: '2026-11-22T15:30:00Z'
                 observaciones: Se reemplazó inversor secundario y se limpió arreglo fotovoltaico.
                 factoresEvaluados:
-                  estadoActivo: degradado
+                  estadoActivo: operativo
                   alertasActivas: 3
                   alertasCriticas: 2
                   eficienciaHistoricaPct: 75.7
@@ -337,7 +337,7 @@ paths:
                     fechaProgramada: '2026-11-22T09:00:00-05:00'
                     generadoEn: '2026-11-19T14:00:00Z'
                     factoresEvaluados:
-                      estadoActivo: degradado
+                      estadoActivo: operativo
                       alertasActivas: 3
                       alertasCriticas: 2
                       eficienciaHistoricaPct: 75.7
@@ -350,13 +350,13 @@ paths:
                     prioridad: critica
                     estado: programada
                     puntajeRiesgo: 92.0
-                    motivo: Sobrecalentamiento recurrente en banco de baterías y estado en falla.
+                    motivo: Sobrecalentamiento recurrente en banco de baterías y estado fuera_de_servicio.
                     costoEstimado: 850000
                     moneda: COP
                     fechaProgramada: '2026-11-20T08:00:00-05:00'
                     generadoEn: '2026-11-19T14:00:00Z'
                     factoresEvaluados:
-                      estadoActivo: falla
+                      estadoActivo: fuera_de_servicio
                       alertasActivas: 5
                       alertasCriticas: 4
                       eficienciaHistoricaPct: 58.0
@@ -392,7 +392,7 @@ paths:
               example:
                 estado: disponible
                 baseDatos: ok
-                version: 1.0.0
+                version: 1.2.0
                 tiempoActivoSeg: 3600
         '503':
           description: El servicio no puede acceder a su base de datos.
@@ -403,7 +403,7 @@ paths:
               example:
                 estado: no_disponible
                 baseDatos: error
-                version: 1.0.0
+                version: 1.2.0
                 tiempoActivoSeg: 3600
 
   /openapi.yaml:
@@ -599,7 +599,7 @@ components:
         fechaProgramada: '2026-11-22T09:00:00-05:00'
         generadoEn: '2026-11-19T14:00:00Z'
         factoresEvaluados:
-          estadoActivo: degradado
+          estadoActivo: operativo
           alertasActivas: 3
           alertasCriticas: 2
           eficienciaHistoricaPct: 75.7
@@ -702,8 +702,8 @@ components:
       properties:
         estadoActivo:
           type: string
-          description: Estado operativo reportado por Inventario de Activos (Equipo 1).
-          example: degradado
+          description: Estado operativo reportado por Inventario de Activos (Equipo 1; operativo | en_mantenimiento | fuera_de_servicio).
+          example: operativo
         alertasActivas:
           type: integer
           minimum: 0

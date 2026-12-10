@@ -1,6 +1,6 @@
 # =============================================================================
 # Multi-stage Dockerfile — Voltrix Energy · Mantenimiento Predictivo (Go)
-# Imagen final reproducible, usuario no-root, tamaño < 25 MB.
+# Imagen final reproducible, usuario no-root, tamaño liviano (~34 MB).
 # =============================================================================
 
 # Etapa 1: Compilación estática en Go
@@ -8,7 +8,7 @@ FROM golang:1.22-alpine AS builder
 
 WORKDIR /src
 
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY . .
 
 RUN go mod tidy && \

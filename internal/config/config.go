@@ -34,7 +34,7 @@ func Load() Config {
 	}
 	return Config{
 		Port:              getEnv("API_PORT", "8080"),
-		Version:           getEnv("SERVICE_VERSION", "1.0.0"),
+		Version:           getEnv("SERVICE_VERSION", "1.2.0"),
 		LogLevel:          strings.ToLower(getEnv("LOG_LEVEL", "info")),
 		DatabaseURL:       getEnv("DATABASE_URL", ""),
 		DataSource:        strings.ToLower(getEnv("DATA_SOURCE", "mock")),
@@ -42,7 +42,7 @@ func Load() Config {
 		URLAlertas:        strings.TrimRight(getEnv("URL_ALERTAS", ""), "/"),
 		URLReportes:       strings.TrimRight(getEnv("URL_REPORTES", ""), "/"),
 		URLPronosticos:    strings.TrimRight(getEnv("URL_PRONOSTICOS", ""), "/"),
-		UpstreamTimeout:   time.Duration(getEnvInt("UPSTREAM_TIMEOUT_SECONDS", 3)) * time.Second,
+		UpstreamTimeout:   time.Duration(getEnvInt("UPSTREAM_TIMEOUT_SECONDS", 8)) * time.Second,
 		MaxConcurrentJobs: getEnvInt("MAX_CONCURRENT_JOBS", 2),
 		DefaultWorkers:    getEnvInt("DEFAULT_WORKERS", defaultWorkers),
 		RetryAfterSeconds: getEnvInt("RETRY_AFTER_SECONDS", 2),
